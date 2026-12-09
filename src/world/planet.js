@@ -42,6 +42,12 @@ const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 const _m = new THREE.Matrix4();
+const _bq = new THREE.Quaternion();
+const _bm = new THREE.Matrix4();
+const _bp = new THREE.Vector3();
+const _bu = new THREE.Vector3();
+const _be = new THREE.Vector3();
+const _bn = new THREE.Vector3();
 
 /* ------------------------------- mapping ------------------------------- */
 
@@ -170,6 +176,7 @@ export function subdivideLongEdges(geo, maxEdge) {
   // bounded pass count: each pass at least halves the longest edge
   for (let pass = 0; pass < 12; pass++) {
     const pos = arrays.find((a) => a.name === 'position').src;
+    const sourceByName = new Map(arrays.map((a) => [a.name, a.src]));
     let splits = 0;
     const out = arrays.map((a) => ({ name: a.name, size: a.size, dst: [] }));
     const gidOut = [];
@@ -187,7 +194,7 @@ export function subdivideLongEdges(geo, maxEdge) {
       }
       if (worst <= max2) {
         for (const a of out) {
-          const src = arrays.find((x) => x.name === a.name).src;
+            const src = sourceByName.get(a.name);
           for (let e = 0; e < 3; e++) {
             for (let k = 0; k < a.size; k++) a.dst.push(src[(t + e) * a.size + k]);
           }
@@ -200,7 +207,7 @@ export function subdivideLongEdges(geo, maxEdge) {
       // corner indices: i0-i1 is the long edge, i2 the opposite corner
       const i0 = t + wi, i1 = t + ((wi + 1) % 3), i2 = t + ((wi + 2) % 3);
       for (const a of out) {
-        const src = arrays.find((x) => x.name === a.name).src;
+        const src = sourceByName.get(a.name);
         const mid = [];
         for (let k = 0; k < a.size; k++) {
           mid.push((src[i0 * a.size + k] + src[i1 * a.size + k]) * 0.5);
@@ -341,12 +348,11 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
       for (let i = 0; i < n; i++) {
         _m.fromArray(im.array, i * 16).premultiply(world);
         _m.decompose(_v, _q, _s);
-        const b = basisAt(_v.x, _v.z);
-        const fq = new THREE.Quaternion().setFromRotationMatrix(
-          new THREE.Matrix4().makeBasis(b.east, b.up, b.north)
-        );
-        const p = positionAt(_v.x, _v.y, _v.z, new THREE.Vector3());
-        _m.compose(p, fq.multiply(_q), _s);
+        basisAt(_v.x, _v.z, _bu, _be, _bn);
+        _bm.makeBasis(_be, _bu, _bn);
+        _bq.setFromRotationMatrix(_bm).multiply(_q);
+        positionAt(_v.x, _v.y, _v.z, _bp);
+        _m.compose(_bp, _bq, _s);
         _m.toArray(im.array, i * 16);
       }
       im.needsUpdate = true;
@@ -401,7 +407,7 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
     world.decompose(_v, _q, _s);
     const b = basisAt(_v.x, _v.z);
     fm.makeBasis(b.east, b.up, b.north);
-    obj.position.copy(positionAt(_v.x, _v.y, _v.z, new THREE.Vector3()));
+    obj.position.copy(positionAt(_v.x, _v.y, _v.z, _bp));
     obj.quaternion.setFromRotationMatrix(fm).multiply(_q);
     obj.scale.copy(_s);
   }

@@ -29,6 +29,14 @@ import { createEnvironmentController } from './core/environment.js';
 
 const canvas = document.getElementById('view');
 const gameRoot = document.getElementById('game-root') || document.body;
+const startupStartedAt = performance.now();
+const startupProfile = [];
+const startupTimed = (label, fn) => {
+  const start = performance.now();
+  const result = fn();
+  startupProfile.push({ label, duration: +(performance.now() - start).toFixed(2) });
+  return result;
+};
 const bootLoader = document.getElementById('boot-loader');
 const bootProgress = document.getElementById('boot-progress');
 const bootStatus = document.getElementById('boot-status');
@@ -55,13 +63,14 @@ window.addEventListener('unhandledrejection', (event) => {
   if (!window.__sakuraReady) bootFail(event.reason || new Error('Startup promise rejected'));
 });
 bootStep(5, 'Starting the renderer…');
+window.__startupProfile = startupProfile;
 
-const renderer = new THREE.WebGLRenderer({
+const renderer = startupTimed('renderer initialization', () => new THREE.WebGLRenderer({
   canvas,
   antialias: false,
   powerPreference: 'high-performance',
   stencil: false,
-});
+}));
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
@@ -122,7 +131,11 @@ scene.add(hemi);
 /* --------------------------------- world --------------------------------- */
 bootStep(10, 'Building the town…');
 const sky = buildSky(scene, 500);
-const world = buildWorld(scene);
+const world = startupTimed('buildWorld total', () => buildWorld(scene));
+startupProfile.push(...(world.startupProfile ?? []).map((entry) => ({
+  label: `world/${entry.label}`,
+  duration: entry.duration,
+})));
 bootStep(58, 'Preparing the world…');
 
 /* Fold the ~20,000 static meshes into a few hundred spatial chunks (see
@@ -134,7 +147,7 @@ const rechunk = rechunkInstances(world.root, { cell: 40, exclude: isTrain });
 const batchPass1 = batchStaticMeshes(scene, {
   root: world.root, cell: BATCH_CELL, exclude: isTrain, only: (m) => !m.userData.windowPane,
 });
-const environment = createEnvironmentController({ scene, renderer, camera, sun, fill, bounce, hemi, sky });
+const environment = startupTimed('environment controller', () => createEnvironmentController({ scene, renderer, camera, sun, fill, bounce, hemi, sky }));
 const batchPass2 = batchStaticMeshes(scene, {
   root: world.root, cell: BATCH_CELL, exclude: isTrain, canonicalize: false, only: (m) => !!m.userData.windowPane,
 });
@@ -146,10 +159,10 @@ const visibility = createVisibility(world.root, { exclude: isTrain });
 visibility.addDynamic(world.train.group, world.train.cars);
 window.__vis = visibility;
 
-const player = new Player(camera, canvas, world);
-const input = new InputManager({ parent: gameRoot });
+const player = startupTimed('player initialization', () => new Player(camera, canvas, world));
+const input = startupTimed('input initialization', () => new InputManager({ parent: gameRoot }));
 player.setInputManager(input);
-const character = createCharacter({ scene, player });
+const character = startupTimed('character runtime initialization', () => createCharacter({ scene, player }));
 let thirdPersonCamera = null;
 let thirdPersonCameraError = null;
 try {
@@ -168,7 +181,7 @@ try {
   }
 } catch { /* storage is optional; the game works without it */ }
 
-const hud = createHud({ volume: initialVolume, parent: gameRoot });
+const hud = startupTimed('HUD and gameplay UI initialization', () => createHud({ volume: initialVolume, parent: gameRoot }));
 let fullscreenStatus = 'idle';
 const mobileHudDebug = () => {
   const fullscreenRoot = document.fullscreenElement;
@@ -714,6 +727,7 @@ let minInterval = 0;
 const vsyncSamples = [];
 let lastTick = 0;
 let lastRender = 0;
+let firstCompletedRenderRecorded = false;
 
 function updateVsync(now) {
   if (vsyncPeriod || !lastTick) { lastTick = now; return; }
@@ -824,6 +838,11 @@ function renderFrame() {
   updateFlightLod();
   if (!planetView) visibility.update(camera);
   pipeline.render();
+  if (!firstCompletedRenderRecorded) {
+    firstCompletedRenderRecorded = true;
+    startupProfile.push({ label: 'first completed render', duration: +(performance.now() - startupStartedAt).toFixed(2) });
+    window.__startupProfile = startupProfile;
+  }
 
   /* The pipeline samples the scene boundary before the fullscreen passes. The
    * shadow wrapper isolates the shadow-map work performed inside scene render. */
@@ -875,6 +894,9 @@ requestAnimationFrame(frame);
  * a white canvas, while avoiding any fake 100% progress claim. */
 requestAnimationFrame(() => {
   window.__sakuraReady = true;
+  startupProfile.push({ label: 'first render scheduled', duration: +(performance.now() - startupStartedAt).toFixed(2) });
+  window.__startupProfile = startupProfile;
+  if (import.meta.env?.DEV) console.table(startupProfile);
   bootReady = true;
   bootStep(100, 'Ready to explore');
   if (bootEnter) {

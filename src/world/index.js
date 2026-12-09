@@ -78,6 +78,14 @@ import {
  * ------------------------------------------------------------------ */
 
 export function buildWorld(scene) {
+  const startupProfile = [];
+  const timed = (label, fn) => {
+    const start = performance.now();
+    const result = fn();
+    const duration = performance.now() - start;
+    startupProfile.push({ label, duration: +duration.toFixed(2) });
+    return result;
+  };
   const root = new THREE.Group();
   root.name = 'world';
   scene.add(root);
@@ -139,11 +147,11 @@ export function buildWorld(scene) {
   };
 
   /* ------------------------------ base layers ------------------------------ */
-  const planet = buildPlanet(scene);
-  buildStreet(ctx);
-  const crossing = buildRailway(ctx);
-  const train = buildTrain(ctx);
-  const shop = buildShop(ctx);
+  const planet = timed('buildPlanet', () => buildPlanet(scene));
+  timed('buildStreet', () => buildStreet(ctx));
+  const crossing = timed('buildRailway/crossing', () => buildRailway(ctx));
+  const train = timed('buildTrain', () => buildTrain(ctx));
+  const shop = timed('buildShop', () => buildShop(ctx));
 
   /* -------------------------------- houses -------------------------------- */
   const houseDefs = [
@@ -235,6 +243,7 @@ export function buildWorld(scene) {
     { x: 21.2, z: 10.0, w: 5.8, d: 7.8, face: 'z-', floors: 2, seed: 42, wall: 1, roof: 0, roofKind: 'gable' },
     { x: 30.5, z: 11.0, w: 7.8, d: 7.4, face: 'z-', floors: 2, seed: 43, wall: 5, roof: 2, roofKind: 'hip' },
   ];
+  const baseHouseStart = performance.now();
   for (const d of houseDefs) {
     const y = groundY(d.z);
     const h = makeHouse({ ...d, y });
@@ -242,6 +251,7 @@ export function buildWorld(scene) {
     ctx.collide(d.x - d.w / 2 - 0.1, d.z - d.d / 2 - 0.1, d.x + d.w / 2 + 0.1, d.z + d.d / 2 + 0.1,
       y + 2.72 * d.floors);
   }
+  startupProfile.push({ label: 'base houses/colliders', duration: +(performance.now() - baseHouseStart).toFixed(2) });
 
   /* ---------------------------- outlying districts ----------------------------
    * Each of these builds its own ground, buildings and clutter, and hands
@@ -260,18 +270,18 @@ export function buildWorld(scene) {
      * so what this position actually buys is that the file reads in the order the
      * world is made in.  Its planting is handed back like every other
      * district's. */
-    buildHills(ctx),
+    timed('buildHills', () => buildHills(ctx)),
     /* The tunnel builds the mountain over the railway, which is the one piece of
      * ground `hills.js` deliberately cut out of itself -- so it runs immediately
      * after it, and it reads `hillAt` along the notch's two lattice edges to meet
      * the hillside exactly. */
-    buildTunnel(ctx),
-    buildSchool(ctx),
+    timed('buildTunnel', () => buildTunnel(ctx)),
+    timed('buildSchool', () => buildSchool(ctx)),
     /* 裏山 runs after the school and before everything else it touches: its
      * hill-foot road comes off the 通学路's old dead end (`approach.js` opens it),
      * runs behind the school's new north wall and up its new east side, so both
      * of those have to exist before it measures anything off them. */
-    buildUrayama(ctx),
+    timed('buildUrayama', () => buildUrayama(ctx)),
     /* ひばり湖 runs immediately after 裏山, and the order is load-bearing in one
      * direction: `lakeroad.js`'s road leaves the *top of the school's outer road*,
      * so `urayama.js` has to have laid that surface before this measures the
@@ -282,43 +292,43 @@ export function buildWorld(scene) {
      * The water goes in before the shores because `kohan.js` reads
      * `SHORE_GAPS` from it: four places the shore barrier is broken, each of which
      * has to have something to step onto.  A gap with nothing at it is a hole. */
-    buildLake(ctx),
-    buildLakeRoad(ctx),
-    buildKohan(ctx),
-    buildApproach(ctx),
-    buildShrine(ctx),
-    buildShotengai(ctx),
-    buildCanal(ctx, train),
-    buildOverbridge(ctx),
-    buildRestCorner(ctx),
-    buildLibrary(ctx),
-    buildNorthBlock(ctx),
-    buildMatsuri(ctx),
-    buildOnsen(ctx),
-    buildAlleys(ctx),
+    timed('buildLake', () => buildLake(ctx)),
+    timed('buildLakeRoad', () => buildLakeRoad(ctx)),
+    timed('buildKohan', () => buildKohan(ctx)),
+    timed('buildApproach', () => buildApproach(ctx)),
+    timed('buildShrine', () => buildShrine(ctx)),
+    timed('buildShotengai', () => buildShotengai(ctx)),
+    timed('buildCanal', () => buildCanal(ctx, train)),
+    timed('buildOverbridge', () => buildOverbridge(ctx)),
+    timed('buildRestCorner', () => buildRestCorner(ctx)),
+    timed('buildLibrary', () => buildLibrary(ctx)),
+    timed('buildNorthBlock', () => buildNorthBlock(ctx)),
+    timed('buildMatsuri', () => buildMatsuri(ctx)),
+    timed('buildOnsen', () => buildOnsen(ctx)),
+    timed('buildAlleys', () => buildAlleys(ctx)),
     /* The residential blocks run after every district whose surfaces they sit
      * against -- 一丁目 wants the canal's verge pad to derive its step rises
      * from, 四丁目 arrives off the library's corner pad, 公園前 measures itself
      * off the overbridge -- and before `buildDistrict`, so the housing sweep
      * seats its clutter on the lanes these lay rather than on the bare grade. */
-    buildIchome(ctx),
-    buildNichome(ctx),
-    buildYonchome(ctx),
-    buildKoenmae(ctx),
-    buildTsugakuro(ctx),
-    buildUramachi(ctx),
-    buildGakkomae(ctx),
-    buildKawabata(ctx),
+    timed('buildIchome', () => buildIchome(ctx)),
+    timed('buildNichome', () => buildNichome(ctx)),
+    timed('buildYonchome', () => buildYonchome(ctx)),
+    timed('buildKoenmae', () => buildKoenmae(ctx)),
+    timed('buildTsugakuro', () => buildTsugakuro(ctx)),
+    timed('buildUramachi', () => buildUramachi(ctx)),
+    timed('buildGakkomae', () => buildGakkomae(ctx)),
+    timed('buildKawabata', () => buildKawabata(ctx)),
     /* ひばり台六丁目 runs after 二丁目 and 三丁目 and it has to: every surface
      * in it is paved to the height of the north T those two lay between them,
      * and it reads that height off `ctx.groundAt` rather than assuming it. */
-    buildRokuchome(ctx),
+    timed('buildRokuchome', () => buildRokuchome(ctx)),
     /* ひばり台七丁目 runs after 湯の坂 (it builds against the terrace's north
      * retaining wall and puts a flight through the gap in it) and after
      * 桜守裏町 (its footpath east lands on that block's arm), and before
      * `buildDistrict` like every other block. */
-    buildNanachome(ctx),
-    buildDistrict(ctx, { houses: houseDefs }),
+    timed('buildNanachome', () => buildNanachome(ctx)),
+    timed('buildDistrict', () => buildDistrict(ctx, { houses: houseDefs })),
     /* The motor vehicles run after every surface in the world is laid, because
      * a car is seated with `ctx.groundAt` and half of them stand on a lane, an
      * apron or a bay that a district module put down -- and it runs after the
@@ -327,8 +337,8 @@ export function buildWorld(scene) {
      * on purpose; what has to be right about it is the distribution over the
      * whole map, and a distribution cannot be reviewed thirty lines at a time
      * in twenty-two modules. */
-    buildTraffic(ctx),
-    buildDetails(ctx),
+    timed('buildTraffic', () => buildTraffic(ctx)),
+    timed('buildDetails', () => buildDetails(ctx)),
   ];
   /* Safe equatorial expansion: these builders are self-contained flat districts
    * and do not create a railway, train, hill, lake or tunnel. Their geometry and
@@ -370,6 +380,7 @@ export function buildWorld(scene) {
   const clearOfRoad = (s) => !inRoadCorridor(s.x, s.z);   // the frontier's ring road passes through here
   const extraSakura = allDistricts.flatMap((d) => d.sakura ?? []).filter(clearOfRoad);
   const extraShrubs = allDistricts.flatMap((d) => d.shrubs ?? []).filter(clearOfRoad);
+  const vegetationStart = performance.now();
   buildGrove(ctx, allDistricts.flatMap((d) => d.grove ?? []).filter(clearOfRoad));
   /* The 杉林 merges the same way the grove does -- one baked stem mesh and three
    * instanced crowns for every plantation in the world -- so it has to run here
@@ -377,6 +388,7 @@ export function buildWorld(scene) {
   buildCedar(ctx, allDistricts.flatMap((d) => d.cedar ?? []).filter(clearOfRoad));
   buildBamboo(ctx, allDistricts.flatMap((d) => d.bamboo ?? []).filter(clearOfRoad));
   buildFallenPatches(ctx, allDistricts.flatMap((d) => d.petals ?? []).filter(clearOfRoad));
+  startupProfile.push({ label: 'vegetation/petals', duration: +(performance.now() - vegetationStart).toFixed(2) });
 
   for (const record of sectorRecords) {
     record.beforeBake = { children: record.group.children.length, meshes: 0, instancedMeshes: 0 };
@@ -788,18 +800,18 @@ export function buildWorld(scene) {
   /* The back of the world: sea, beach, mountains, roads and settlements.  See
    * frontier/layout.js.  It places props like any district, so it runs before
    * the consolidation below picks them up. */
-  const frontierReport = buildFrontier(ctx);
+  const frontierReport = timed('buildFrontier', () => buildFrontier(ctx));
   if (import.meta.env?.DEV) console.info('[frontier]', frontierReport);
-  const propInstancing = consolidateInstancedProps(root);
+  const propInstancing = timed('consolidateInstancedProps', () => consolidateInstancedProps(root));
   if (import.meta.env?.DEV) console.info('[instancing]', propInstancing);
-  const railwayChunks = chunkRailwayArcs(root);
+  const railwayChunks = timed('chunkRailwayArcs', () => chunkRailwayArcs(root));
   if (import.meta.env?.DEV) console.info('[railway chunks]', railwayChunks);
 
   /* ------------------------- project onto the planet -------------------------
    * Runs last, once every builder has finished. Everything above this line is
    * still authored on a flat plane and has no idea the planet exists.       */
-  const bakeStats = bakeToPlanet(root, { maxEdge: 4.0 });
-  train.planetize();
+  const bakeStats = timed('bakeToPlanet', () => bakeToPlanet(root, { maxEdge: 4.0 }));
+  timed('train.planetize', () => train.planetize());
 
   for (const record of sectorRecords) {
     record.afterBake = { meshes: 0, instancedMeshes: 0, frustumCulled: 0 };
@@ -828,6 +840,7 @@ export function buildWorld(scene) {
     petals,
     planet,
     bakeStats,
+    startupProfile,
     propInstancing,
     frontierReport,
     railwayChunks,
