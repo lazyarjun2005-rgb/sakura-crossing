@@ -29,6 +29,25 @@ import { createEnvironmentController } from './core/environment.js';
 
 const canvas = document.getElementById('view');
 const gameRoot = document.getElementById('game-root') || document.body;
+const bootLoader = document.getElementById('boot-loader');
+const bootProgress = document.getElementById('boot-progress');
+const bootStatus = document.getElementById('boot-status');
+const bootFail = (error) => {
+  console.error('Sakura Crossing failed during startup:', error);
+  bootLoader?.classList.add('has-error');
+  bootLoader?.classList.remove('is-ready');
+};
+const bootStep = (percent, message) => {
+  if (bootProgress) bootProgress.style.width = `${Math.max(3, Math.min(100, percent))}%`;
+  if (bootStatus) bootStatus.textContent = message;
+};
+window.addEventListener('error', (event) => {
+  if (!window.__sakuraReady) bootFail(event.error || new Error(event.message));
+});
+window.addEventListener('unhandledrejection', (event) => {
+  if (!window.__sakuraReady) bootFail(event.reason || new Error('Startup promise rejected'));
+});
+bootStep(5, 'Starting the renderer…');
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
@@ -94,8 +113,10 @@ const hemi = new THREE.HemisphereLight(PAL.hemiSky, PAL.hemiGround, 1.12);
 scene.add(hemi);
 
 /* --------------------------------- world --------------------------------- */
+bootStep(10, 'Building the town…');
 const sky = buildSky(scene, 500);
 const world = buildWorld(scene);
+bootStep(58, 'Preparing the world…');
 
 /* Fold the ~20,000 static meshes into a few hundred spatial chunks (see
  * batcher.js).  Window panes wait for the environment controller, which gives
@@ -110,6 +131,7 @@ const environment = createEnvironmentController({ scene, renderer, camera, sun, 
 const batchPass2 = batchStaticMeshes(scene, {
   root: world.root, cell: BATCH_CELL, exclude: isTrain, canonicalize: false, only: (m) => !!m.userData.windowPane,
 });
+bootStep(76, 'Preparing lighting and controls…');
 window.__batch = { rechunk, pass1: batchPass1, pass2: batchPass2 };
 
 /* Planet-horizon + distance culling for the static world (see visibility.js). */
@@ -840,6 +862,16 @@ try {
 } catch { renderer.setRenderTarget(null); }
 
 requestAnimationFrame(frame);
+
+/* Hide the HTML-only loader only after the first real frame has been submitted.
+ * This keeps slow world construction and first-frame shader work from exposing
+ * a white canvas, while avoiding any fake 100% progress claim. */
+requestAnimationFrame(() => {
+  window.__sakuraReady = true;
+  bootStep(100, 'Ready');
+  bootLoader?.classList.add('is-ready');
+  setTimeout(() => bootLoader?.remove(), 450);
+});
 
 // expose a little for tuning from the console
 window.__scene = {

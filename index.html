@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Sakura Crossing — 桜踏切</title>
-<style>
+  <title>Sakura Crossing — 桜踏切</title>
+  <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100%; overflow: hidden;
@@ -12,7 +12,34 @@
     font-family: 'Yu Gothic UI', 'Yu Gothic', Meiryo, 'Segoe UI', system-ui, sans-serif;
     color: #3a3350;
   }
-  #view { display: block; width: 100vw; height: 100vh; }
+    #view { display: block; width: 100vw; height: 100vh; }
+    #boot-loader {
+      position: fixed; inset: 0; z-index: 1000;
+      display: grid; place-items: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(255,210,220,.72), transparent 34%),
+        linear-gradient(145deg, #f8edf1, #e8edf8 62%, #dfe7f4);
+      color: #3a3350;
+      transition: opacity .35s ease, visibility .35s ease;
+    }
+    #boot-loader.is-ready { opacity: 0; visibility: hidden; pointer-events: none; }
+    .boot-card {
+      width: min(420px, 100%); padding: 30px 28px 26px;
+      text-align: center; border: 1px solid rgba(58,51,80,.16);
+      border-radius: 22px; background: rgba(255,252,248,.78);
+      box-shadow: 0 24px 70px -30px rgba(47,43,68,.55), inset 0 1px #fff;
+      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    }
+    .boot-mark { color: #cf5c62; font-size: 28px; line-height: 1; margin-bottom: 14px; }
+    .boot-card h1 { margin: 0; font-size: 27px; letter-spacing: .04em; }
+    .boot-card p { margin: 9px 0 22px; color: #706880; font-size: 13px; }
+    .boot-track { height: 6px; overflow: hidden; border-radius: 99px; background: rgba(113,139,173,.18); }
+    #boot-progress { width: 3%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #cf5c62, #718bad); transition: width .25s ease; }
+    #boot-status { display: block; margin-top: 12px; color: #7c7088; font-size: 11px; letter-spacing: .04em; }
+    #boot-error { display: none; margin-top: 14px; color: #a24350; font-size: 12px; line-height: 1.45; }
+    #boot-loader.has-error #boot-error { display: block; }
+    #boot-loader.has-error #boot-status, #boot-loader.has-error .boot-track { display: none; }
   #game-root { position: fixed; inset: 0; overflow: hidden; }
   #game-root:fullscreen {
     position: fixed; inset: 0; width: 100vw; height: 100vh;
@@ -965,6 +992,16 @@
 </style>
 </head>
 <body>
+  <div id="boot-loader" role="status" aria-live="polite">
+    <div class="boot-card">
+      <div class="boot-mark" aria-hidden="true">✿</div>
+      <h1>Sakura Crossing</h1>
+      <p>A quiet world is coming into view.</p>
+      <div class="boot-track" aria-hidden="true"><div id="boot-progress"></div></div>
+      <span id="boot-status">Preparing the scene…</span>
+      <div id="boot-error" role="alert">The game could not finish loading. Please reload the page and try again.</div>
+    </div>
+  </div>
   <div id="game-root">
     <canvas id="view"></canvas>
   </div>
