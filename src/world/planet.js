@@ -134,6 +134,38 @@ export function subdivideLongEdges(geo, maxEdge) {
    * subdivide; valid position-bearing geometry still takes the full path below. */
   if (!sourcePosition || sourcePosition.count === 0) return geo.clone();
 
+  /* Most authored props are already short, non-indexed primitives. The old
+   * path still expanded their attributes into JavaScript arrays, rebuilt typed
+   * buffers, and reconstructed groups even when the first pass found no long
+   * edge. A position-only preflight avoids that work. Indexed geometry keeps
+   * the original path because the historical conversion to non-indexed form is
+   * part of its bake behavior and must remain unchanged. */
+  if (!geo.index) {
+    const max2 = maxEdge * maxEdge;
+    const positions = sourcePosition.array;
+    const stride = sourcePosition.itemSize;
+    let safe = true;
+    for (let i = 0; i < sourcePosition.count; i += 3) {
+      const i0 = i * stride;
+      const i1 = (i + 1) * stride;
+      const i2 = (i + 2) * stride;
+      const d01 = (positions[i0] - positions[i1]) ** 2
+        + (positions[i0 + 1] - positions[i1 + 1]) ** 2
+        + (positions[i0 + 2] - positions[i1 + 2]) ** 2;
+      const d12 = (positions[i1] - positions[i2]) ** 2
+        + (positions[i1 + 1] - positions[i2 + 1]) ** 2
+        + (positions[i1 + 2] - positions[i2 + 2]) ** 2;
+      const d20 = (positions[i2] - positions[i0]) ** 2
+        + (positions[i2 + 1] - positions[i0 + 1]) ** 2
+        + (positions[i2 + 2] - positions[i0 + 2]) ** 2;
+      if (d01 > max2 || d12 > max2 || d20 > max2) {
+        safe = false;
+        break;
+      }
+    }
+    if (safe) return geo.clone();
+  }
+
   let g = geo.index ? geo.toNonIndexed() : geo;
   const position = g.getAttribute('position');
   const max2 = maxEdge * maxEdge;
@@ -144,6 +176,7 @@ export function subdivideLongEdges(geo, maxEdge) {
     size: g.attributes[n].itemSize,
     src: g.attributes[n].array,
   }));
+  let positionArray = arrays.find((a) => a.name === 'position').src;
   let count = g.attributes.position.count;
 
   /* The material index of every triangle, carried through all the passes.
@@ -175,10 +208,9 @@ export function subdivideLongEdges(geo, maxEdge) {
 
   // bounded pass count: each pass at least halves the longest edge
   for (let pass = 0; pass < 12; pass++) {
-    const pos = arrays.find((a) => a.name === 'position').src;
-    const sourceByName = new Map(arrays.map((a) => [a.name, a.src]));
+    const pos = positionArray;
     let splits = 0;
-    const out = arrays.map((a) => ({ name: a.name, size: a.size, dst: [] }));
+    const out = arrays.map((a) => ({ name: a.name, size: a.size, src: a.src, dst: [] }));
     const gidOut = [];
 
     for (let t = 0; t < count; t += 3) {
@@ -194,7 +226,7 @@ export function subdivideLongEdges(geo, maxEdge) {
       }
       if (worst <= max2) {
         for (const a of out) {
-            const src = sourceByName.get(a.name);
+          const src = a.src;
           for (let e = 0; e < 3; e++) {
             for (let k = 0; k < a.size; k++) a.dst.push(src[(t + e) * a.size + k]);
           }
@@ -207,23 +239,24 @@ export function subdivideLongEdges(geo, maxEdge) {
       // corner indices: i0-i1 is the long edge, i2 the opposite corner
       const i0 = t + wi, i1 = t + ((wi + 1) % 3), i2 = t + ((wi + 2) % 3);
       for (const a of out) {
-        const src = sourceByName.get(a.name);
-        const mid = [];
-        for (let k = 0; k < a.size; k++) {
-          mid.push((src[i0 * a.size + k] + src[i1 * a.size + k]) * 0.5);
-        }
-        const push = (idx) => {
-          for (let k = 0; k < a.size; k++) a.dst.push(src[idx * a.size + k]);
-        };
-        // (i0, mid, i2) and (mid, i1, i2) preserve winding
-        push(i0); a.dst.push(...mid); push(i2);
-        a.dst.push(...mid); push(i1); push(i2);
+        const src = a.src;
+        // Preserve the original attribute ordering: triangle 1's complete
+        // vertex records, followed by triangle 2's complete vertex records.
+        for (let k = 0; k < a.size; k++) a.dst.push(src[i0 * a.size + k]);
+        for (let k = 0; k < a.size; k++) a.dst.push((src[i0 * a.size + k] + src[i1 * a.size + k]) * 0.5);
+        for (let k = 0; k < a.size; k++) a.dst.push(src[i2 * a.size + k]);
+        for (let k = 0; k < a.size; k++) a.dst.push((src[i0 * a.size + k] + src[i1 * a.size + k]) * 0.5);
+        for (let k = 0; k < a.size; k++) a.dst.push(src[i1 * a.size + k]);
+        for (let k = 0; k < a.size; k++) a.dst.push(src[i2 * a.size + k]);
       }
     }
 
     arrays = out.map((a) => ({ name: a.name, size: a.size, src: Float32Array.from(a.dst) }));
     gid = Int32Array.from(gidOut);
-    count = arrays.find((a) => a.name === 'position').src.length / 3;
+    positionArray = arrays[0].name === 'position'
+      ? arrays[0].src
+      : arrays.find((a) => a.name === 'position').src;
+    count = positionArray.length / 3;
     if (!splits) break;
   }
 
@@ -250,21 +283,30 @@ export function subdivideLongEdges(geo, maxEdge) {
  * Bend a geometry whose vertices are flat *world* coordinates onto the
  * sphere. Returns a new geometry; the input is left alone.
  */
-export function wrapGeometry(geo, maxEdge = 3.0) {
-  const g = subdivideLongEdges(geo, maxEdge);
+export function wrapGeometry(geo, maxEdge = 3.0, operationTimings = null) {
+  const timedOperation = (label, fn) => {
+    if (!operationTimings) return fn();
+    const start = performance.now();
+    const result = fn();
+    operationTimings[label] += performance.now() - start;
+    return result;
+  };
+  const g = timedOperation('subdivideLongEdges', () => subdivideLongEdges(geo, maxEdge));
   const pos = g.getAttribute('position');
   if (!pos || pos.count === 0) {
     return g;
   }
   const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    positionAt(pos.getX(i), pos.getY(i), pos.getZ(i), v);
-    pos.setXYZ(i, v.x, v.y, v.z);
-  }
+  timedOperation('planetary vertex projection', () => {
+    for (let i = 0; i < pos.count; i++) {
+      positionAt(pos.getX(i), pos.getY(i), pos.getZ(i), v);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+  });
   pos.needsUpdate = true;
-  g.deleteAttribute('normal');
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
+  timedOperation('attribute removal/replacement', () => g.deleteAttribute('normal'));
+  timedOperation('computeVertexNormals', () => g.computeVertexNormals());
+  timedOperation('computeBoundingSphere', () => g.computeBoundingSphere());
   return g;
 }
 
@@ -287,6 +329,38 @@ export function wrapGeometry(geo, maxEdge = 3.0) {
  *  - everything else        -> subdivided and bent vertex by vertex
  */
 export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
+  const profile = {
+    phases: [],
+    operationTimings: {
+      geometryCloning: 0,
+      worldMatrixApplication: 0,
+      subdivideLongEdges: 0,
+      planetaryVertexProjection: 0,
+      attributeRemovalReplacement: 0,
+      computeVertexNormals: 0,
+      computeBoundingSphere: 0,
+      finalGeometryAssignment: 0,
+      finalTransformUpdates: 0,
+    },
+    counts: {
+      traversed: 0,
+      regularMeshes: 0,
+      instancedMeshes: 0,
+      rigidRigs: 0,
+      instances: 0,
+      sourceVertices: 0,
+      bakedVertices: 0,
+      triangles: 0,
+      geometriesCreated: 0,
+      buffersCreated: 0,
+    },
+  };
+  const phase = (label, fn) => {
+    const start = performance.now();
+    const result = fn();
+    profile.phases.push({ label, duration: +(performance.now() - start).toFixed(2) });
+    return result;
+  };
   root.updateMatrixWorld(true);
 
   const underRigid = (o) => {
@@ -301,19 +375,25 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
   // to survive the bake, so instead of bending their geometry we re-seat the
   // group itself onto the surface and leave the rig intact.
   const rigid = [];
-  root.traverse((o) => {
+  phase('scene traversal: rigid collection', () => root.traverse((o) => {
+    profile.counts.traversed++;
     if (o.userData.planetRigid && !underRigid(o)) {
       rigid.push({ obj: o, world: o.matrixWorld.clone() });
     }
-  });
+  }));
+  profile.counts.rigidRigs = rigid.length;
 
   const jobs = [];
-  root.traverse((o) => {
+  phase('scene traversal: bake job collection', () => root.traverse((o) => {
+    profile.counts.traversed++;
     if (!o.isMesh && !o.isLine) return;
     if (o.userData.planetRigid || underRigid(o)) return;
     if (o.userData.noBake) return;      // authored directly in planet space (the sea)
+    if (o.isInstancedMesh) profile.counts.instancedMeshes++;
+    else profile.counts.regularMeshes++;
+    profile.counts.sourceVertices += o.geometry?.getAttribute?.('position')?.count || 0;
     jobs.push({ obj: o, world: o.matrixWorld.clone() });
-  });
+  }));
 
   const stats = { wrapped: 0, instanced: 0, rigid: rigid.length, tris: 0 };
 
@@ -343,6 +423,7 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
 
   for (const { obj, world } of jobs) {
     if (obj.isInstancedMesh) {
+      const start = performance.now();
       const n = obj.count;
       const im = obj.instanceMatrix;
       for (let i = 0; i < n; i++) {
@@ -355,6 +436,8 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
         _m.compose(_bp, _bq, _s);
         _m.toArray(im.array, i * 16);
       }
+      if (import.meta.env?.DEV) profile.phases.push({ label: `instances: ${obj.name || 'unnamed'}`, duration: +(performance.now() - start).toFixed(2), count: n });
+      profile.counts.instances += n;
       im.needsUpdate = true;
       /* Only explicitly prepared static instance clouds may be culled.  Their
        * bounds are computed after the final planet-space matrices are written;
@@ -367,10 +450,35 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
       }
       stats.instanced += n;
     } else {
-      const flat = obj.geometry.clone().applyMatrix4(world);
-      const bent = wrapGeometry(flat, maxEdge);
+      const sourceVertices = obj.geometry.getAttribute('position')?.count || 0;
+      const start = performance.now();
+      const cloneStart = performance.now();
+      const flat = obj.geometry.clone();
+      profile.operationTimings.geometryCloning += performance.now() - cloneStart;
+      const matrixStart = performance.now();
+      flat.applyMatrix4(world);
+      profile.operationTimings.worldMatrixApplication += performance.now() - matrixStart;
+      profile.counts.geometriesCreated++;
+      profile.counts.buffersCreated += Object.keys(flat.attributes).length;
+      const op = import.meta.env?.DEV ? {
+        subdivideLongEdges: 0,
+        'planetary vertex projection': 0,
+        'attribute removal/replacement': 0,
+        computeVertexNormals: 0,
+        computeBoundingSphere: 0,
+      } : null;
+      const bent = wrapGeometry(flat, maxEdge, op);
+      if (op) {
+        profile.operationTimings.subdivideLongEdges += op.subdivideLongEdges;
+        profile.operationTimings.planetaryVertexProjection += op['planetary vertex projection'];
+        profile.operationTimings.attributeRemovalReplacement += op['attribute removal/replacement'];
+        profile.operationTimings.computeVertexNormals += op.computeVertexNormals;
+        profile.operationTimings.computeBoundingSphere += op.computeBoundingSphere;
+      }
       flat.dispose();
+      const assignmentStart = performance.now();
       obj.geometry = bent;
+      profile.operationTimings.finalGeometryAssignment += performance.now() - assignmentStart;
       /* Everything else *is* culled, and this matters: the bake leaves every
        * mesh with an identity transform and its geometry in root space, so the
        * geometry's own bounding sphere is already a world-space bound and the
@@ -380,42 +488,56 @@ export function bakeToPlanet(root, { maxEdge = 3.0 } = {}) {
       obj.frustumCulled = true;
       stats.wrapped++;
       const bakedPosition = bent.getAttribute('position');
-      if (bakedPosition) stats.tris += bakedPosition.count / 3;
+      if (bakedPosition) {
+        stats.tris += bakedPosition.count / 3;
+        profile.counts.bakedVertices += bakedPosition.count;
+        profile.counts.triangles += bakedPosition.count / 3;
+      }
+      if (import.meta.env?.DEV) profile.phases.push({ label: `mesh: ${obj.name || 'unnamed'}`, duration: +(performance.now() - start).toFixed(2), sourceVertices });
     }
     // geometry (or instance matrices) are now in root space
+    const transformStart = performance.now();
     obj.position.set(0, 0, 0);
     obj.quaternion.identity();
     obj.scale.set(1, 1, 1);
     freezeStatic(obj);
+    profile.operationTimings.finalTransformUpdates += performance.now() - transformStart;
   }
 
   // Baked geometry is in root space now, so every container above it must
   // become the identity or its transform would apply a second time.
-  root.traverse((o) => {
+  phase('scene traversal: container reset', () => root.traverse((o) => {
+    profile.counts.traversed++;
     if (o === root || o.isMesh || o.isLine) return;
     if (o.userData.planetRigid || underRigid(o)) return;
     o.position.set(0, 0, 0);
     o.quaternion.identity();
     o.scale.set(1, 1, 1);
     freezeStatic(o);
-  });
+  }));
 
   // Re-seat the rigid rigs. Their parents are identity by now, so the local
   // transform is the world transform.
   const fm = new THREE.Matrix4();
-  for (const { obj, world } of rigid) {
+  phase('rigid rig reseating', () => { for (const { obj, world } of rigid) {
     world.decompose(_v, _q, _s);
     const b = basisAt(_v.x, _v.z);
     fm.makeBasis(b.east, b.up, b.north);
     obj.position.copy(positionAt(_v.x, _v.y, _v.z, _bp));
     obj.quaternion.setFromRotationMatrix(fm).multiply(_q);
     obj.scale.copy(_s);
-  }
+  } });
 
   /* One forced update so every frozen object gets its identity matrixWorld and
    * the re-seated rigid rigs get theirs.  After this, the renderer's per-frame
    * scene.updateMatrixWorld() skips updateMatrix() for every frozen object. */
-  root.updateMatrixWorld(true);
+  phase('final matrix update', () => root.updateMatrixWorld(true));
+  profile.totalDuration = +profile.phases.reduce((sum, item) => sum + item.duration, 0).toFixed(2);
+  for (const key of Object.keys(profile.operationTimings)) {
+    profile.operationTimings[key] = +profile.operationTimings[key].toFixed(2);
+  }
+  if (import.meta.env?.DEV) console.table(profile.operationTimings);
+  stats.profile = profile;
 
   return stats;
 }

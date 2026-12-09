@@ -136,6 +136,9 @@ startupProfile.push(...(world.startupProfile ?? []).map((entry) => ({
   label: `world/${entry.label}`,
   duration: entry.duration,
 })));
+if (world.bakeStats?.profile) {
+  startupProfile.push({ label: 'world/bakeToPlanet internal profile', profile: world.bakeStats.profile });
+}
 bootStep(58, 'Preparing the world…');
 
 /* Fold the ~20,000 static meshes into a few hundred spatial chunks (see
