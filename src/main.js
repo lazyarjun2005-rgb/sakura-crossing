@@ -32,6 +32,8 @@ const gameRoot = document.getElementById('game-root') || document.body;
 const bootLoader = document.getElementById('boot-loader');
 const bootProgress = document.getElementById('boot-progress');
 const bootStatus = document.getElementById('boot-status');
+const bootEnter = document.getElementById('boot-enter');
+let bootReady = false;
 const bootFail = (error) => {
   console.error('Sakura Crossing failed during startup:', error);
   bootLoader?.classList.add('has-error');
@@ -41,6 +43,11 @@ const bootStep = (percent, message) => {
   if (bootProgress) bootProgress.style.width = `${Math.max(3, Math.min(100, percent))}%`;
   if (bootStatus) bootStatus.textContent = message;
 };
+bootEnter?.addEventListener('click', () => {
+  if (!bootReady) return;
+  bootLoader?.classList.add('is-entered');
+  hud?.onStart?.();
+});
 window.addEventListener('error', (event) => {
   if (!window.__sakuraReady) bootFail(event.error || new Error(event.message));
 });
@@ -868,9 +875,12 @@ requestAnimationFrame(frame);
  * a white canvas, while avoiding any fake 100% progress claim. */
 requestAnimationFrame(() => {
   window.__sakuraReady = true;
-  bootStep(100, 'Ready');
-  bootLoader?.classList.add('is-ready');
-  setTimeout(() => bootLoader?.remove(), 450);
+  bootReady = true;
+  bootStep(100, 'Ready to explore');
+  if (bootEnter) {
+    bootEnter.disabled = false;
+    bootEnter.textContent = 'ENTER TOWN';
+  }
 });
 
 // expose a little for tuning from the console
